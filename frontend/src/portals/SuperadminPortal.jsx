@@ -1341,6 +1341,21 @@ export default function SuperadminPortal() {
   const refreshPayroll = () => api.getPayroll(payrollPeriod).then(setPayroll).catch(() => {});
   const refreshStaffAtt = () => api.getStaffAttendance({ period: staffAttPeriod }).then(setStaffAtt).catch(() => {});
 
+  // Back to the current (local) month with a clean slate. When already on the
+  // current month the period doesn't change, so the effect wouldn't re-run —
+  // clear and refetch here directly so the button always does something.
+  const resetPayroll = () => {
+    const d = new Date();
+    const current = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    setPayrollPicked(new Set());
+    setPayrollCalc(null);
+    if (current !== payrollPeriod) { setPayrollPeriod(current); return; }
+    setPayrollBusy(true);
+    api.getPayroll(current).then(setPayroll).then(() => showMsg('Payroll reset to current month', 'success'))
+      .catch((e) => showMsg(e.message || 'Failed to reload payroll', 'error'))
+      .finally(() => setPayrollBusy(false));
+  };
+
   const payStaff = async (userId) => {
     setPayrollBusy(true);
     try { await api.payPayroll({ period: payrollPeriod, user_id: userId }); await refreshPayroll(); showMsg('Marked as paid', 'success'); }
@@ -2877,7 +2892,7 @@ export default function SuperadminPortal() {
               <h2>Salary / Payroll</h2>
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                 <input type="month" value={payrollPeriod} onChange={(e) => setPayrollPeriod(e.target.value)} style={{ maxWidth: 170 }} />
-                <button className="btn btn-secondary" disabled={payrollBusy} onClick={() => setPayrollPeriod(new Date().toISOString().slice(0, 7))}>Reset</button>
+                <button className="btn btn-secondary" disabled={payrollBusy} onClick={resetPayroll}>Reset</button>
                 <button className="btn btn-primary" disabled={payrollBusy} onClick={payAll}>Mark All Paid</button>
               </div>
             </div>
