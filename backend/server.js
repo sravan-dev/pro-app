@@ -3448,6 +3448,76 @@ app.post('/api/public/zoom-join/:code', async (req, res) => {
 });
 
 // ============================================================
+// Classes on Zoom - when the video provider is Zoom, each LMS session gets its
+// own Zoom meeting (made on first join, then reused) and everyone joins it on
+// the site's /join/<code> page. Zoom handles the media, so there are no
+// peer-to-peer connection problems (black tiles) on difficult networks.
+// ============================================================
+const zoomClassCreating = new Map(); // session_id -> Promise, so two first joins don't make two meetings
+
+async function zoomClassHost(tutorId) {
+  // Host the meeting as the tutor when they have a user on the Zoom account,
+  // otherwise as the account owner ('me').
+  const t = tutorId ? await db.get("SELECT email FROM users WHERE id=?", [tutorId]) : null;
+  if (t && t.email) {
+    try {
+      const zu = await zoomApi('GET', `/users/${encodeURIComponent(t.email)}`);
+      if (zu && zu.id && zu.status !== 'inactive') return zu.id;
+    } catch { /* not a Zoom user */ }
+  }
+  return 'me';
+}
+
+async function ensureZoomClassMeeting(sess, userId) {
+  if (sess.zoom_meeting_id) {
+    const row = await db.get("SELECT code FROM zoom_links WHERE meeting_id=?", [sess.zoom_meeting_id]);
+    if (row) return row.code;
+  }
+  const start = parseTs(sess.start_time), end = parseTs(sess.end_time);
+  const duration = start && end && end > start ? Math.min(1440, Math.round((end - start) / 60000)) : 60;
+  const startIso = /^(d{4}-d{2}-d{2})[T ](d{2}:d{2})/.exec(String(sess.start_time || ''));
+  const host = await zoomClassHost(sess.tutor_id);
+  const m = await zoomApi('POST', `/users/${encodeURIComponent(host)}/meetings`, {
+    topic: String(sess.course_name || 'Live class').slice(0, 200),
+    type: 2,
+    ...(startIso ? { start_time: `${startIso[1]}T${startIso[2]}:00`, timezone: APP_TZ } : {}),
+    duration,
+    settings: { join_before_host: true, jbh_time: 0, waiting_room: false, mute_upon_entry: false, auto_recording: 'none' },
+  });
+  await db.run("UPDATE sessions SET zoom_meeting_id=? WHERE session_id=?", [String(m.id), sess.session_id]);
+  const code = await saveZoomLink(m, userId);
+  if (!code) throw new Error('Could not save the Zoom join link');
+  return code;
+}
+
+app.post('/api/sessions/:id/zoom-class', async (req, res) => {
+  const user = await requireAuth(req, res); if (!user) return;
+  const sid = parseInt(req.params.id, 10);
+  if (!sid) return res.status(400).json({ error: 'Session ID required' });
+  const sess = await db.get("SELECT s.*, CASE WHEN c.name='__test_call__' THEN 'Test Call' ELSE c.name END as course_name FROM sessions s JOIN courses c ON c.id=s.course_id WHERE s.session_id=?", [sid]);
+  if (!sess) return res.status(404).json({ error: 'Not found' });
+  if (user.role === 'student' && sess.course_name !== 'Test Call') {
+    const enrolled = await db.get("SELECT 1 FROM enrollments WHERE student_id=? AND course_id=?", [user.id, sess.course_id]);
+    const booked = enrolled ? null : await db.get("SELECT 1 FROM availability_slots WHERE session_id=? AND booked_by=?", [sid, user.id]);
+    if (!enrolled && !booked) return res.status(403).json({ error: 'Not enrolled' });
+  }
+  const st = await db.get("SELECT video_provider FROM app_settings WHERE id=1");
+  if (!st || st.video_provider !== 'zoom') return res.status(409).json({ error: 'Zoom is not the video provider' });
+  try {
+    let p = zoomClassCreating.get(sid);
+    if (!p) {
+      p = ensureZoomClassMeeting(sess, user.id).finally(() => zoomClassCreating.delete(sid));
+      zoomClassCreating.set(sid, p);
+    }
+    const code = await p;
+    res.json({ code, url: `/join/${code}` });
+  } catch (err) {
+    console.error('[zoom-class]', sid, err.message);
+    zoomFail(res, err);
+  }
+});
+
+// ============================================================
 // HubSpot CRM — pull the contact list into the admin Contacts page
 // ============================================================
 // A token saved in Settings always wins; otherwise fall back to the default

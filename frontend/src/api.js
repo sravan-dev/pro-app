@@ -119,6 +119,7 @@ export const api = {
   sendSignal: (data) => request('/signaling', { method: 'POST', body: data }),
   pollSignals: (sessionId, lastId = 0) => request(`/signaling?session_id=${sessionId}&last_id=${lastId}`),
   getIceServers: () => request('/ice-servers'),
+  getZoomClass: (sessionId) => request(`/sessions/${sessionId}/zoom-class`, { method: 'POST' }),
 
   // Temporary meetings (link, optional 5-digit passcode, no account)
   createMeeting: (data) => request('/meetings', { method: 'POST', body: data }),

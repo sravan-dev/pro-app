@@ -188,6 +188,8 @@ async function initSchema() {
   } catch {
     await exec('DELETE FROM user_sessions WHERE user_id IS NULL');
   }
+  // Zoom meeting made for a session when the video provider is Zoom.
+  await addColumnIfMissing('sessions', 'zoom_meeting_id', 'zoom_meeting_id VARCHAR(20) NULL');
   await addColumnIfMissing('app_settings', 'video_provider', "video_provider VARCHAR(20) DEFAULT 'livekit'");
   await addColumnIfMissing('app_settings', 'zoom_account_id', "zoom_account_id VARCHAR(255) DEFAULT ''");
   await addColumnIfMissing('app_settings', 'zoom_client_id', "zoom_client_id VARCHAR(255) DEFAULT ''");
