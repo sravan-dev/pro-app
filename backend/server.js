@@ -1668,6 +1668,45 @@ app.get('/api/my-bookings', async (req, res) => {
   res.json(rows);
 });
 
+// ICE servers for the built-in WebRTC room. STUN alone only works when both
+// peers can reach each other directly; anyone on mobile data / symmetric NAT /
+// a strict firewall needs a TURN relay or their tile stays black. Configure ONE of:
+//   CF_TURN_KEY_ID + CF_TURN_API_TOKEN  -> Cloudflare Realtime TURN (short-lived creds)
+//   TURN_URLS (comma-separated) + TURN_USERNAME + TURN_CREDENTIAL -> any static TURN
+const STUN_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+let cfTurnCache = { at: 0, servers: null };
+async function getTurnServers() {
+  const keyId = process.env.CF_TURN_KEY_ID, token = process.env.CF_TURN_API_TOKEN;
+  if (keyId && token) {
+    if (cfTurnCache.servers && Date.now() - cfTurnCache.at < 6 * 3600 * 1000) return cfTurnCache.servers;
+    try {
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: 86400 }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const list = Array.isArray(j.iceServers) ? j.iceServers : (j.iceServers ? [j.iceServers] : []);
+      if (list.length) { cfTurnCache = { at: Date.now(), servers: list }; return list; }
+    } catch (e) {
+      console.error('[ice-servers] Cloudflare TURN credential request failed:', e.message);
+      if (cfTurnCache.servers) return cfTurnCache.servers;
+    }
+  }
+  const urls = (process.env.TURN_URLS || '').split(',').map(u => u.trim()).filter(Boolean);
+  if (urls.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    return [{ urls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL }];
+  }
+  return [];
+}
+app.get('/api/ice-servers', async (req, res) => {
+  const user = await requireAuth(req, res); if (!user) return;
+  const turn = await getTurnServers();
+  res.set('Cache-Control', 'no-store');
+  res.json({ iceServers: [...STUN_SERVERS, ...turn], turn: turn.length > 0 });
+});
+
 // Signaling
 app.get('/api/signaling', async (req, res) => {
   const user = await requireAuth(req, res); if (!user) return;

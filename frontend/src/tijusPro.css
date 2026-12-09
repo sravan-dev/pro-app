@@ -1324,6 +1324,12 @@ input[type="color"] { padding: 0.25rem; height: 40px; cursor: pointer; }
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(circle at 50% 40%, #3A3685 0%, var(--vr-ink) 75%);
 }
+.vr-remote .vr-tile-cover { flex-direction: column; gap: 14px; padding-bottom: 36px; }
+.vr-tile-status {
+  max-width: calc(100% - 24px); text-align: center; font-size: 0.75rem; line-height: 1.3;
+  color: rgba(255, 255, 255, 0.75);
+}
+.vr-tile-status:empty { display: none; }
 
 /* Avatars: navy disc, ring cycles the brand accents yellow → blue → green → red */
 .vr-avatar {

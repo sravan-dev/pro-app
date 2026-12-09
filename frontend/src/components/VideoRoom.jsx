@@ -4,22 +4,28 @@ import { useAuth } from '../context/AuthContext';
 import { Icon, CallTimer, RoomTitle, Avatar, formatRoomDate } from './roomUi';
 
 // STUN finds the public address; TURN relays media when a direct path can't be
-// established (different networks, symmetric NAT, restrictive firewalls).
-// Without a TURN fallback, cross-network calls connect signaling but no video
-// frames flow — the remote tile stays black.
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  {
-    urls: [
-      'turn:openrelay.metered.ca:80',
-      'turn:openrelay.metered.ca:443',
-      'turn:openrelay.metered.ca:443?transport=tcp',
-    ],
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
+// established (different networks, symmetric NAT, mobile data, restrictive
+// firewalls). Without a working TURN relay those pairs connect signaling but no
+// video frames flow — the remote tile stays black. The real list (with TURN
+// credentials) comes from the server's /api/ice-servers; this is the fallback.
+// (The old public openrelay.metered.ca relay is gone — its DNS is black-holed.)
+const FALLBACK_ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
 ];
+
+// Placeholder shown over a remote tile while that person has no live video
+// (camera off / unavailable, or media not flowing yet).
+const makeCover = (name) => {
+  const cover = document.createElement('div');
+  cover.className = 'vr-tile-cover';
+  const av = document.createElement('span');
+  av.className = 'vr-avatar vr-avatar-lg vr-ring-1';
+  av.textContent = name?.trim()?.[0]?.toUpperCase() || '?';
+  const status = document.createElement('span');
+  status.className = 'vr-tile-status';
+  cover.append(av, status);
+  return cover;
+};
 
 export default function VideoRoom({ session, onLeave }) {
   const { user } = useAuth();
@@ -45,6 +51,75 @@ export default function VideoRoom({ session, onLeave }) {
   const pendingCandidatesRef = useRef({});
   const namesRef = useRef({}); // remote user id -> display name, for tile labels
   const stageRef = useRef(null);
+  const iceServersRef = useRef(FALLBACK_ICE_SERVERS);
+  const [hasTurn, setHasTurn] = useState(null);
+  // remote user id -> { video: MediaStreamTrack|null, camOn: bool, conn: string, restarts: n }
+  const remoteStateRef = useRef({});
+
+  const infoRef = useRef({}); // remote user id -> { name, role } from their join
+
+  const addParticipant = (userId) => {
+    const info = infoRef.current[userId] || { name: namesRef.current[userId] || 'Participant' };
+    setParticipants((prev) => (prev.find((p) => p.id === userId)
+      ? prev
+      : [...prev, { id: userId, name: info.name, role: info.role }]));
+  };
+
+  const remoteState = (userId) => (remoteStateRef.current[userId] ||= { video: null, camOn: true, conn: 'new', restarts: 0 });
+
+  // Build (once) the tile for a remote peer: video + placeholder cover + name.
+  // Created as soon as we start connecting, so a peer whose media never arrives
+  // shows a named placeholder with a status instead of a bare black box.
+  const ensureTile = (userId) => {
+    let videoEl = remoteVideosRef.current[userId];
+    if (videoEl) return videoEl;
+    const container = document.getElementById('remote-videos');
+    if (!container) return null;
+    const tile = document.createElement('div');
+    tile.className = 'vr-tile';
+    tile.id = `tile-${userId}`;
+    videoEl = document.createElement('video');
+    videoEl.autoplay = true;
+    videoEl.playsInline = true;
+    videoEl.className = 'remote-video';
+    videoEl.id = `video-${userId}`;
+    const label = document.createElement('span');
+    label.className = 'vr-tile-name';
+    label.textContent = namesRef.current[userId] || 'Participant';
+    tile.append(videoEl, makeCover(namesRef.current[userId]), label);
+    container.appendChild(tile);
+    remoteVideosRef.current[userId] = videoEl;
+    updateCover(userId);
+    return videoEl;
+  };
+
+  // Show the placeholder unless video is actually flowing, with a reason.
+  const updateCover = (userId) => {
+    const tile = document.getElementById(`tile-${userId}`);
+    if (!tile) return;
+    const cover = tile.querySelector('.vr-tile-cover');
+    const status = tile.querySelector('.vr-tile-status');
+    const st = remoteState(userId);
+    let text = '';
+    if (st.conn === 'failed') text = 'Connection failed — network is blocking video';
+    else if (st.conn !== 'connected') text = 'Connecting…';
+    else if (!st.camOn) text = 'Camera off';
+    else if (!st.video) text = 'No camera';
+    else if (st.video.muted) text = 'Waiting for video…';
+    if (cover) cover.style.display = text ? '' : 'none';
+    if (status) status.textContent = text;
+  };
+
+  const sendOffer = async (pc, remoteUserId, opts) => {
+    const offer = await pc.createOffer(opts);
+    await pc.setLocalDescription(offer);
+    api.sendSignal({
+      session_id: session.session_id,
+      type: 'offer',
+      to_user_id: remoteUserId,
+      payload: JSON.stringify(offer),
+    });
+  };
 
   // ICE candidates can arrive before the remote description is set. Adding one
   // then throws and the candidate is lost, which can leave the connection unable
@@ -61,7 +136,11 @@ export default function VideoRoom({ session, onLeave }) {
   const createPeerConnection = useCallback((remoteUserId) => {
     if (peersRef.current[remoteUserId]) return peersRef.current[remoteUserId];
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    remoteState(remoteUserId).conn = 'new';
+    // The tile is built once the peer's SDP arrives (see handleSignal), not
+    // here: joins are replayed from history, including people who closed the
+    // tab without a 'leave', and those would otherwise sit as "Connecting…".
 
     pc.onicecandidate = (e) => {
       if (e.candidate) {
@@ -81,34 +160,24 @@ export default function VideoRoom({ session, onLeave }) {
         'streams=', e.streams.length);
       setPeerDebug(remoteUserId, { [`${track.kind}Track`]: track.muted ? 'muted' : 'live' });
 
-      const container = document.getElementById('remote-videos');
-      if (!container) return;
-
-      let videoEl = remoteVideosRef.current[remoteUserId];
-      if (!videoEl) {
-        // Each remote video sits in a tile with a name label, like the local one.
-        const tile = document.createElement('div');
-        tile.className = 'vr-tile';
-        tile.id = `tile-${remoteUserId}`;
-        videoEl = document.createElement('video');
-        videoEl.autoplay = true;
-        videoEl.playsInline = true;
-        videoEl.className = 'remote-video';
-        videoEl.id = `video-${remoteUserId}`;
-        const label = document.createElement('span');
-        label.className = 'vr-tile-name';
-        label.textContent = namesRef.current[remoteUserId] || 'Participant';
-        tile.append(videoEl, label);
-        container.appendChild(tile);
-        remoteVideosRef.current[remoteUserId] = videoEl;
-      }
-      videoEl.srcObject = e.streams[0];
+      const videoEl = ensureTile(remoteUserId);
+      if (!videoEl) return;
+      // A stream with only an audio track still needs the element to play it.
+      const stream = e.streams[0] || new MediaStream([track]);
+      if (videoEl.srcObject !== stream) videoEl.srcObject = stream;
       videoEl.play?.().catch(() => {});
+      if (track.kind === 'video') remoteState(remoteUserId).video = track;
+      updateCover(remoteUserId);
       // The track often arrives "muted" (no frames yet) and unmutes once media
       // actually flows — re-kick playback then so the tile doesn't stay black.
       track.onunmute = () => {
         setPeerDebug(remoteUserId, { [`${track.kind}Track`]: 'live' });
         videoEl.play?.().catch(() => {});
+        updateCover(remoteUserId);
+      };
+      track.onmute = () => {
+        setPeerDebug(remoteUserId, { [`${track.kind}Track`]: 'muted' });
+        updateCover(remoteUserId);
       };
     };
 
@@ -120,10 +189,18 @@ export default function VideoRoom({ session, onLeave }) {
     pc.onconnectionstatechange = () => {
       console.log('[VideoRoom] connState', remoteUserId, pc.connectionState);
       setPeerDebug(remoteUserId, { conn: pc.connectionState });
+      const st = remoteState(remoteUserId);
+      st.conn = pc.connectionState;
+      updateCover(remoteUserId);
+      if (pc.connectionState === 'connected') st.restarts = 0;
       // 'disconnected' is frequently transient (especially via TURN) and can
-      // recover on its own — only tear down on terminal states.
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        removePeer(remoteUserId);
+      // recover on its own. On 'failed', try an ICE restart (the offering side
+      // drives it) a few times before giving up — tearing the peer down just
+      // left an empty slot and never recovered.
+      if (pc.connectionState === 'failed' && user.id > remoteUserId && st.restarts < 3) {
+        st.restarts += 1;
+        pc.restartIce?.();
+        sendOffer(pc, remoteUserId, { iceRestart: true }).catch(() => {});
       }
     };
 
@@ -149,7 +226,7 @@ export default function VideoRoom({ session, onLeave }) {
 
     peersRef.current[remoteUserId] = pc;
     return pc;
-  }, [session]);
+  }, [session, user]);
 
   const removePeer = (userId) => {
     const pc = peersRef.current[userId];
@@ -163,6 +240,7 @@ export default function VideoRoom({ session, onLeave }) {
       delete remoteVideosRef.current[userId];
     }
     delete pendingCandidatesRef.current[userId];
+    delete remoteStateRef.current[userId];
     setParticipants((prev) => prev.filter((p) => p.id !== userId));
   };
 
@@ -175,32 +253,34 @@ export default function VideoRoom({ session, onLeave }) {
       // or rejoined — tear the stale connection down so we renegotiate cleanly
       // against their new RTCPeerConnection instead of reusing a dead one.
       if (peersRef.current[from_user_id]) removePeer(from_user_id);
+      delete remoteStateRef.current[from_user_id]; // fresh join: camera starts on
       namesRef.current[from_user_id] = info.name;
-      setParticipants((prev) => {
-        if (prev.find((p) => p.id === from_user_id)) return prev;
-        return [...prev, { id: from_user_id, name: info.name, role: info.role }];
-      });
+      infoRef.current[from_user_id] = info;
+      addParticipant(from_user_id);
 
       // Both peers receive each other's "join", so initiation must be
       // deterministic — only the higher user id creates the offer. Otherwise
       // both sides offer at once (glare) and negotiation fails, leaving the
       // remote tile black. The lower id just prepares the connection to answer.
       const pc = createPeerConnection(from_user_id);
-      if (user.id > from_user_id) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        api.sendSignal({
-          session_id: session.session_id,
-          type: 'offer',
-          to_user_id: from_user_id,
-          payload: JSON.stringify(offer),
-        });
-      }
+      if (user.id > from_user_id) await sendOffer(pc, from_user_id);
+    }
+
+    // Broadcast camera on/off. A disabled camera track still sends (black)
+    // frames, so the receiver can't tell from the track alone.
+    if (type === 'media') {
+      try {
+        const m = JSON.parse(payload);
+        if (typeof m.video === 'boolean') remoteState(from_user_id).camOn = m.video;
+        updateCover(from_user_id);
+      } catch {}
     }
 
     if (type === 'offer') {
+      addParticipant(from_user_id); // may have been dropped as a no-show
       const pc = createPeerConnection(from_user_id);
       await pc.setRemoteDescription(JSON.parse(payload));
+      ensureTile(from_user_id);
       await flushCandidates(pc, from_user_id);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -216,6 +296,7 @@ export default function VideoRoom({ session, onLeave }) {
       const pc = peersRef.current[from_user_id];
       if (pc) {
         await pc.setRemoteDescription(JSON.parse(payload));
+        ensureTile(from_user_id);
         await flushCandidates(pc, from_user_id);
       }
     }
@@ -257,6 +338,16 @@ export default function VideoRoom({ session, onLeave }) {
     let mounted = true;
 
     const init = async () => {
+      // TURN credentials come from the server; without TURN, peers that can't
+      // reach each other directly will see a placeholder instead of video.
+      try {
+        const ice = await api.getIceServers();
+        if (Array.isArray(ice?.iceServers) && ice.iceServers.length) iceServersRef.current = ice.iceServers;
+        if (mounted) setHasTurn(!!ice?.turn);
+      } catch {
+        if (mounted) setHasTurn(false);
+      }
+
       // Try to get camera+mic, fallback gracefully
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -321,6 +412,11 @@ export default function VideoRoom({ session, onLeave }) {
     if (videoTrack) {
       videoTrack.enabled = !videoTrack.enabled;
       setIsVideoOff(!videoTrack.enabled);
+      api.sendSignal({
+        session_id: session.session_id,
+        type: 'media',
+        payload: JSON.stringify({ video: videoTrack.enabled }),
+      }).catch(() => {});
     }
   };
 
@@ -377,6 +473,8 @@ export default function VideoRoom({ session, onLeave }) {
     participants.forEach((p) => {
       const label = document.querySelector(`#tile-${p.id} .vr-tile-name`);
       if (label && p.name) label.textContent = p.name;
+      const av = document.querySelector(`#tile-${p.id} .vr-avatar`);
+      if (av && p.name) av.textContent = p.name.trim()[0]?.toUpperCase() || '?';
     });
   }, [participants]);
 
@@ -389,6 +487,7 @@ export default function VideoRoom({ session, onLeave }) {
   const showCamCover = (!localVideoOn || isVideoOff) && !isScreenSharing;
   const diagnostics = [
     `local cam: ${localVideoOn ? (isVideoOff ? 'off' : 'on') : 'none'}`,
+    `turn relay: ${hasTurn === null ? '—' : (hasTurn ? 'configured' : 'NOT configured')}`,
     ...participants.map((p) => {
       const s = debug[p.id] || {};
       return `${p.name}: ice=${s.ice || '—'} conn=${s.conn || '—'} video=${s.videoTrack || '—'} audio=${s.audioTrack || '—'}`;
