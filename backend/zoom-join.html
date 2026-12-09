@@ -422,6 +422,11 @@
           return;
         }
         if (cameBack) {
+          // Embedded in the LMS class panel: tell it the class is over so it
+          // can close the panel instead of showing this page.
+          if (window.parent !== window) {
+            try { window.parent.postMessage({ type: 'tj-zoom-left' }, location.origin); } catch (e) { /* ignore */ }
+          }
           setMessage("You've left the class.", 'info');
           els.join.textContent = 'Rejoin class';
         } else if (autoJoin && els.name.value.trim()) {
