@@ -3501,6 +3501,9 @@ app.post('/api/sessions/:id/zoom-class', async (req, res) => {
     const booked = enrolled ? null : await db.get("SELECT 1 FROM availability_slots WHERE session_id=? AND booked_by=?", [sid, user.id]);
     if (!enrolled && !booked) return res.status(403).json({ error: 'Not enrolled' });
   }
+  // Only someone join-session just let in (it logs attendance) gets the link.
+  const joined = await db.get("SELECT 1 FROM attendance_logs WHERE session_id=? AND student_id=? LIMIT 1", [sid, user.id]);
+  if (!joined) return res.status(403).json({ error: 'Join the session first' });
   const st = await db.get("SELECT video_provider FROM app_settings WHERE id=1");
   if (!st || st.video_provider !== 'zoom') return res.status(409).json({ error: 'Zoom is not the video provider' });
   try {
