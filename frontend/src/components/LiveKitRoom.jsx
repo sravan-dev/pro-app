@@ -521,6 +521,26 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
     onLeave?.();
   };
 
+  // Hosts end the class for everyone: the session is marked completed, open
+  // attendance is closed, and the LiveKit room is deleted, which disconnects
+  // every participant (their onDisconnected takes them out of the room).
+  const [ending, setEnding] = useState(false);
+  const confirmEnd = async () => {
+    const msg = recState === 'recording'
+      ? 'You are still recording. Stop the recording (⏹) first to save it.\n\nEnd the session for everyone anyway and discard the recording?'
+      : 'End this session for everyone?';
+    if (!window.confirm(msg)) return;
+    setEnding(true);
+    try {
+      await api.endSession(session.session_id);
+    } catch (err) {
+      setEnding(false);
+      window.alert(`Could not end the session: ${err?.message || 'unknown error'}`);
+      return;
+    }
+    onLeave?.();
+  };
+
   const handCount = Object.keys(raisedHands).length;
 
   // One camera tile per participant: live video if they publish, otherwise a
@@ -730,9 +750,15 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
                 </button>
               )
             )}
-            <button type="button" className="vr-leave" onClick={confirmLeave} title="Leave session">
-              <Icon name="phoneOff" size={18} /><span className="vr-leave-text">Leave class</span>
-            </button>
+            {isHost ? (
+              <button type="button" className="vr-leave" onClick={confirmEnd} disabled={ending} title="End the session for everyone">
+                <Icon name="phoneOff" size={18} /><span className="vr-leave-text">{ending ? 'Ending…' : 'End session'}</span>
+              </button>
+            ) : (
+              <button type="button" className="vr-leave" onClick={confirmLeave} title="Leave session">
+                <Icon name="phoneOff" size={18} /><span className="vr-leave-text">Leave class</span>
+              </button>
+            )}
           </div>
         </section>
 
