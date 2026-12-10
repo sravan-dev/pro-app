@@ -26,7 +26,12 @@ const HOST_ROLES = ['tutor', 'advisor', 'manager', 'superadmin'];
 // view-only and can raise a hand to be promoted onto the stage by a host.
 // getUserMedia is unavailable outside a secure context, so the mic can never
 // be published over plain http — worth saying so rather than looking broken.
-const insecureOrigin = () => typeof window !== 'undefined' && !window.isSecureContext;
+// Phone and tablet browsers (and the Android app's WebView) have no screen
+// capture API, so the share button would silently do nothing. Explain instead.
+const canShareScreen = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
+const SCREEN_SHARE_UNSUPPORTED = 'Screen sharing is not supported on phones or tablets: mobile browsers do not let a web page capture the screen.\n\nTo share your screen, join this class from a laptop or desktop computer (Chrome, Edge or Firefox).';
+
+const insecureOrigin =() => typeof window !== 'undefined' && !window.isSecureContext;
 
 // LiveKit reports device problems as a failure kind; turn that into something
 // a student can act on.
@@ -697,12 +702,18 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
                 />
                 {/* Our own share button: ControlBar's offers this very tab in the
                     picker, and sharing the class tab only shows it inside itself. */}
-                <TrackToggle
-                  source={Track.Source.ScreenShare}
-                  captureOptions={{ audio: true, selfBrowserSurface: 'exclude' }}
-                  showIcon
-                  title="Share screen"
-                />
+                {canShareScreen ? (
+                  <TrackToggle
+                    source={Track.Source.ScreenShare}
+                    captureOptions={{ audio: true, selfBrowserSurface: 'exclude' }}
+                    showIcon
+                    title="Share screen"
+                  />
+                ) : (
+                  <button type="button" className="vr-btn is-off" onClick={() => window.alert(SCREEN_SHARE_UNSUPPORTED)} title="Screen sharing isn't available on this device" aria-label="Screen sharing isn't available on this device">
+                    <Icon name="share" />
+                  </button>
+                )}
                 {!isMicrophoneEnabled && (
                   <button type="button" className="vr-pill-btn" onClick={enableMic} title="Turn on your microphone">
                     <Icon name="mic" size={18} /> Unmute

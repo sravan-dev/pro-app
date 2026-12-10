@@ -437,6 +437,10 @@ export default function VideoRoom({ session, onLeave }) {
       } catch {}
       setIsScreenSharing(false);
     } else {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        window.alert('Screen sharing is not supported on phones or tablets: mobile browsers do not let a web page capture the screen.\n\nTo share your screen, join this class from a laptop or desktop computer.');
+        return;
+      }
       try {
         const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
         const screenTrack = screenStream.getVideoTracks()[0];
