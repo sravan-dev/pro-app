@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   LiveKitRoom as LKRoom,
   RoomAudioRenderer,
@@ -291,6 +292,45 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
     } catch (e) { setLobbyError(e.message || 'Failed'); }
     finally { setLobbyBusy(null); }
   };
+
+  // Knock alert: the waiting-room card sits in the sidebar, which is out of
+  // sight during a full-screen share or while browsing other tabs. Hosts also
+  // get a top-right popup. It is rendered into the full-screen element when
+  // there is one (anything else is hidden behind it), otherwise into <body>.
+  const [fsEl, setFsEl] = useState(() => document.fullscreenElement || null);
+  useEffect(() => {
+    const onFs = () => setFsEl(document.fullscreenElement || document.webkitFullscreenElement || null);
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
+  }, []);
+  const [dismissedKnocks, setDismissedKnocks] = useState(() => new Set());
+  const knocking = waiting.filter((w) => !dismissedKnocks.has(w.user_id));
+  const prevKnockIds = useRef(new Set());
+  useEffect(() => {
+    // A soft chime when someone new starts waiting (ignored if autoplay is blocked).
+    const ids = new Set(waiting.map((w) => w.user_id));
+    const isNew = waiting.some((w) => !prevKnockIds.current.has(w.user_id));
+    prevKnockIds.current = ids;
+    // Forget dismissals for people no longer waiting, so a later knock shows again.
+    setDismissedKnocks((prev) => {
+      const kept = [...prev].filter((id) => ids.has(id));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+    if (!isHost || !isNew) return;
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = 880; g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
+      o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.45);
+      o.onended = () => ctx.close().catch(() => {});
+    } catch { /* no audio */ }
+  }, [waiting, isHost]);
 
   // The whiteboard is opened for the whole room by a host, on its own topic so
   // the message still arrives at clients that have the board hidden.
@@ -887,6 +927,36 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
           </div>
         </aside>
       </div>
+      {isHost && knocking.length > 0 && createPortal(
+        <div className="knock-toast" role="alert" aria-live="assertive">
+          <div className="knock-toast-head">
+            <Icon name="door" size={16} />
+            <strong>{knocking.length === 1 ? 'Someone wants to join' : `${knocking.length} people want to join`}</strong>
+            <button
+              type="button"
+              className="knock-toast-close"
+              aria-label="Dismiss"
+              title="Dismiss (they stay in the waiting room)"
+              onClick={() => setDismissedKnocks((s) => new Set([...s, ...knocking.map((w) => w.user_id)]))}
+            >×</button>
+          </div>
+          <ul>
+            {knocking.slice(0, 3).map((w) => (
+              <li key={w.user_id}>
+                <span className="knock-toast-name" title={w.name}>{w.name || `User ${w.user_id}`}</span>
+                <button type="button" className="vr-mini-btn is-primary" disabled={lobbyBusy !== null} onClick={() => decideLobby(w.user_id, true)}>Admit</button>
+                <button type="button" className="vr-mini-btn is-danger" disabled={lobbyBusy !== null} onClick={() => decideLobby(w.user_id, false)}>Deny</button>
+              </li>
+            ))}
+          </ul>
+          {knocking.length > 1 && (
+            <button type="button" className="vr-mini-btn is-primary knock-toast-all" disabled={lobbyBusy !== null} onClick={() => decideLobby('all', true)}>
+              Admit all{knocking.length > 3 ? ` (${knocking.length})` : ''}
+            </button>
+          )}
+        </div>,
+        fsEl || document.body,
+      )}
     </div>
   );
 }

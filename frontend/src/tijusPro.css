@@ -1892,3 +1892,26 @@ input[type="color"] { padding: 0.25rem; height: 40px; cursor: pointer; }
 .team-student-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-student-progress { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); }
 @media (max-width: 600px) { .team-node-manager { min-width: 0; } }
+
+/* Waiting-room knock popup for hosts (LiveKit room). Rendered into <body> or
+   the full-screen element, so it carries its own copy of the room colours. */
+.knock-toast {
+  --vr-navy: #2E2B70; --vr-ink: #1B1935; --vr-rule: #E3E1EE; --vr-tint: #F5F4FA; --vr-red: #D90B00;
+  position: fixed; top: 16px; right: 16px; z-index: 2147483000;
+  width: min(340px, calc(100vw - 32px)); padding: 12px 14px;
+  background: #fff; color: var(--vr-ink); border: 1px solid var(--vr-rule); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(27, 25, 53, 0.28);
+  font-family: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  animation: knock-in 0.2s ease-out;
+}
+@keyframes knock-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.knock-toast-head { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+.knock-toast-head strong { flex: 1; }
+.knock-toast-close {
+  border: none; background: transparent; color: #75728C; font-size: 1.3rem; line-height: 1;
+  cursor: pointer; padding: 0 4px;
+}
+.knock-toast ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.knock-toast li { display: flex; align-items: center; gap: 6px; }
+.knock-toast-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.88rem; }
+.knock-toast-all { width: 100%; margin-top: 10px; }
