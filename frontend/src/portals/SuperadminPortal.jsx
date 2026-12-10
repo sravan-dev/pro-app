@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { api } from '../api';
+import { api, SESSIONS_CHANGED } from '../api';
 import { useAuth } from '../context/AuthContext';
 import Sidebar from '../components/Sidebar';
 import KPICard from '../components/KPICard';
@@ -395,7 +395,7 @@ export default function SuperadminPortal() {
     if (activeTab === 'enrollments' && allEnrollments.length === 0) api.getEnrollments().then(setAllEnrollments).catch(() => {});
     // Teams list — needed by the Teams tab AND the team selector in the user form.
     if (['teams', 'students', 'tutors', 'users'].includes(activeTab) && teams.length === 0) api.getTeams().then(setTeams).catch(() => {});
-    if (activeTab === 'sessions' && allSessions.length === 0) api.getSessions().then(setAllSessions).catch(() => {});
+    if (activeTab === 'sessions') api.getSessions().then(setAllSessions).catch(() => {});
     if (activeTab === 'attendance' && allAttendance.length === 0) api.getAttendanceLogs().then(setAllAttendance).catch(() => {});
     if (activeTab === 'recordings') api.getMeetingRecords().then(setRecordings).catch(() => {});
     if (activeTab === 'timeslots') api.getAvailability().then(setAllTimeSlots).catch(() => {});
@@ -403,6 +403,17 @@ export default function SuperadminPortal() {
     if (activeTab === 'reports' && !reports) api.reports().then(setReports).catch(() => {});
     if (activeTab === 'integrations' && !smtpLoaded) api.getSmtpSettings().then((s) => { setSmtpForm({ provider: 'smtp', resend_api_key: '', resend_monthly_cap: 0, resend_quota_used: '', resend_quota_at: null, gmail_user: '', gmail_app_password: '', ...s }); setSmtpLoaded(true); }).catch(() => {});
     if (activeTab !== 'students') setStudentDetail(null);
+  }, [activeTab]);
+
+  // Keep session status (Live / Completed) current: refresh right after a
+  // session is joined/left/ended in this tab, and poll while a list showing
+  // sessions is open so changes made by tutors elsewhere show up too.
+  useEffect(() => {
+    if (activeTab !== 'sessions' && activeTab !== 'dashboard') return undefined;
+    const refresh = () => { if (!document.hidden) api.getSessions().then(setAllSessions).catch(() => {}); };
+    window.addEventListener(SESSIONS_CHANGED, refresh);
+    const t = setInterval(refresh, 15000);
+    return () => { window.removeEventListener(SESSIONS_CHANGED, refresh); clearInterval(t); };
   }, [activeTab]);
 
   // Salary / Payroll — recomputes whenever the tab or selected month changes.

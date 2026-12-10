@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../api';
+import { api, SESSIONS_CHANGED } from '../api';
 import { useAuth } from '../context/AuthContext';
 import Sidebar from '../components/Sidebar';
 import KPICard from '../components/KPICard';
@@ -82,6 +82,15 @@ export default function TutorPortal() {
 
   useEffect(() => {
     api.getAppSettings().then((s) => setCurrency(s.currency || 'INR')).catch(() => {});
+  }, []);
+
+  // Refresh session statuses after a session is joined/left/ended here, and
+  // every 15s while the tab is visible (students joining flips it to Live).
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) api.portalData().then(setData).catch(() => {}); };
+    window.addEventListener(SESSIONS_CHANGED, refresh);
+    const t = setInterval(refresh, 15000);
+    return () => { window.removeEventListener(SESSIONS_CHANGED, refresh); clearInterval(t); };
   }, []);
 
   // Prefetch the lazy tab data in the background on mount so the first sidebar

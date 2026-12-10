@@ -24,6 +24,13 @@ async function request(path, options = {}) {
   return data;
 }
 
+// Fired after a session is joined, left or ended, so session lists refresh.
+export const SESSIONS_CHANGED = 'sessions:changed';
+function notifySessionsChanged(result) {
+  window.dispatchEvent(new Event(SESSIONS_CHANGED));
+  return result;
+}
+
 export const api = {
   // Health — returns { database: 'connected' | 'disconnected', ... } even when
   // the DB is down (resolves rather than throwing).
@@ -102,9 +109,10 @@ export const api = {
   createSession: (data) => request('/sessions', { method: 'POST', body: data }),
   updateSession: (id, data) => request(`/sessions/${id}`, { method: 'PUT', body: data }),
   deleteSession: (id) => request(`/sessions?id=${id}`, { method: 'DELETE' }),
-  joinSession: (sessionId) => request('/join-session', { method: 'POST', body: { session_id: sessionId } }),
-  leaveSession: (sessionId) => request('/leave-session', { method: 'POST', body: { session_id: sessionId } }),
-  endSession: (sessionId) => request('/end-session', { method: 'POST', body: { session_id: sessionId } }),
+  // join/leave/end change a session's status; lists listen for this event to refresh.
+  joinSession: (sessionId) => request('/join-session', { method: 'POST', body: { session_id: sessionId } }).then(notifySessionsChanged),
+  leaveSession: (sessionId) => request('/leave-session', { method: 'POST', body: { session_id: sessionId } }).then(notifySessionsChanged),
+  endSession: (sessionId) => request('/end-session', { method: 'POST', body: { session_id: sessionId } }).then(notifySessionsChanged),
 
   // Tutor availability & student booking
   getAvailabilityTutors: () => request('/availability/tutors'),
