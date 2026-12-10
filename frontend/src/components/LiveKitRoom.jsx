@@ -262,6 +262,7 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
   const isOwnShare = (t) => t.participant.identity === localParticipant?.identity;
   const iAmSharing = screenShares.some(isOwnShare);
   const [showOwnShare, setShowOwnShare] = useState(false);
+  const [fillShare, setFillShare] = useState(false);
   useEffect(() => { if (!iAmSharing) setShowOwnShare(false); }, [iAmSharing]);
   const cameraByIdentity = {};
   trackRefs.forEach((t) => {
@@ -642,7 +643,7 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
                     const canPreview = surface === 'window' || surface === 'browser';
                     const covered = mine && (!showOwnShare || !canPreview);
                     return (
-                      <div key={`ss-${t.participant.identity}`} className="share-tile">
+                      <div key={`ss-${t.participant.identity}`} className={`share-tile${fillShare && !covered ? ' is-fill' : ''}`}>
                         <ParticipantTile trackRef={t} style={{ width: '100%', height: '100%' }} />
                         {covered ? (
                           <div className="share-self-cover">
@@ -664,6 +665,14 @@ function Stage({ session, initialCanPublish, serverUrl, onLeave, deviceError, se
                             {mine && (
                               <button type="button" className="share-hide-preview" onClick={() => setShowOwnShare(false)}>Hide preview</button>
                             )}
+                            <button
+                              type="button"
+                              className="share-fit-toggle"
+                              onClick={() => setFillShare((v) => !v)}
+                              title={fillShare ? 'Show the whole shared screen (may leave bars at the sides)' : 'Fill the whole area (crops the edges)'}
+                            >
+                              {fillShare ? 'Fit' : 'Fill'}
+                            </button>
                             <button
                               type="button"
                               className="share-fullscreen"

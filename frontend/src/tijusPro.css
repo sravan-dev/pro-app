@@ -1089,6 +1089,17 @@ input[type="color"] { padding: 0.25rem; height: 40px; cursor: pointer; }
 }
 .share-tile video { object-fit: contain !important; background: #000; }
 .share-tile:fullscreen { border-radius: 0; }
+/* "Fill" mode: a share whose shape differs from the screen (e.g. a narrow tab
+   on a wide monitor) fills the whole area; the overflow is cropped, keeping
+   the top of the shared page in view. */
+.share-tile.is-fill video { object-fit: cover !important; object-position: center top; }
+.share-fit-toggle {
+  position: absolute; top: 8px; right: 52px; z-index: 2;
+  height: 36px; padding: 0 12px; border: none; border-radius: 8px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(17,24,39,0.75); color: #fff; font-size: 0.8rem; font-weight: 600;
+}
+.share-fit-toggle:hover { background: rgba(17,24,39,0.95); }
 .share-fullscreen {
   position: absolute; top: 8px; right: 8px; z-index: 2;
   width: 36px; height: 36px; border: none; border-radius: 8px; cursor: pointer;
